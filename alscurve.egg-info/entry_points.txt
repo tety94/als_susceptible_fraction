@@ -1,0 +1,2 @@
+[console_scripts]
+alscurve = alscurve.__main__:main

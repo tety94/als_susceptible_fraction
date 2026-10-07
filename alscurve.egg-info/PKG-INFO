@@ -1,0 +1,13 @@
+Metadata-Version: 2.4
+Name: alscurve
+Version: 1.0.0
+Summary: Age-incidence analysis of ALS with susceptible-fraction models
+Requires-Python: >=3.9
+Requires-Dist: numpy>=1.23
+Requires-Dist: pandas>=1.5
+Requires-Dist: scipy>=1.9
+Requires-Dist: statsmodels>=0.13
+Requires-Dist: matplotlib>=3.6
+Requires-Dist: openpyxl>=3.0
+Requires-Dist: pyyaml>=6.0
+Requires-Dist: python-docx>=0.8

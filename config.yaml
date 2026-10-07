@@ -1,0 +1,174 @@
+# alscurve configuration
+# ----------------------
+# One entry per cohort under "cohorts". For each cohort you give:
+#   - the cases file (CSV or Excel) and how its columns map to the variables used by the package;
+#   - how the values of categorical columns map to the package categories;
+#   - the population files (resident population on 1 January by sex, age and year);
+#   - analysis options.
+# Paths are relative to this file. Results go to <output_dir>/<cohort name>/, and comparisons
+# between cohorts to <output_dir>/comparison/ when two or more cohorts are enabled.
+# Variables that a cohort does not have are set to null: the analyses that need them are skipped.
+
+output_dir: output
+
+settings:
+  seed: 2026
+  starts: 25                  # multi-start runs per model fit
+  n_bootstrap_genotype: 400   # bootstrap of the C9orf72 shift
+  n_bootstrap_poisson: 500    # Poisson bootstrap of the rising limb (also per phase of class limits)
+  n_bootstrap_hazard: 200     # bootstrap band of d log h / d age
+  n_simulations: 200          # replicates per scenario (only with --simulations)
+  figure_formats: [png, svg]
+  dpi: 200
+  workers: 0                  # parallel processes for bootstraps and simulations; 0 = CPUs minus one
+
+cohorts:
+
+  # ======================================================================== PARALS
+  - name: PARALS
+    enabled: true
+    description: Piemonte and Valle d'Aosta Register for ALS
+    years: [1995, 2024]                       # years of diagnosis included
+
+    cases:
+      file: data/PARALS/parals_cases.csv
+      sheet: null                             # sheet name for Excel files
+      exclude_age_at_onset_from: null         # e.g. 95 to drop cases with onset at 95+
+      columns:                                # package variable: column in the file (null = not available)
+        id: case_id
+        sex: sex
+        diagnosis_year: diagnosis_year        # or diagnosis_date (a date column) with diagnosis_year: null
+        diagnosis_date: null
+        age_at_onset: age_at_onset
+        age_at_diagnosis: age_at_diagnosis
+        onset_to_diagnosis_months: onset_to_diagnosis_months
+        el_escorial: el_escorial
+        phenotype: phenotype
+        site_of_onset: site_of_onset
+        familial: familial
+        gene: gene
+        smoking: smoking
+        hypertension: hypertension
+        early_death: early_death              # death within 2 years of onset (0/1), used for testing weights
+        referral_centre: referral_centre      # used for testing weights
+        unc13a: unc13a_rs12608932
+        atxn1: atxn1_max_repeats
+        atxn2: atxn2_max_repeats
+      values:                                 # raw value: package category (matching ignores case and spaces)
+        sex: {M: M, F: F}
+        phenotype:                            # -> Classic, Bulbar, UMN-predominant, Flail arm, Flail leg, Respiratory
+          CL: Classic
+          BU: Bulbar
+          B-PE: Bulbar
+          BU-PE: Bulbar
+          PY: UMN-predominant
+          B-PY: UMN-predominant
+          BU-PY: UMN-predominant
+          FA: Flail arm
+          FL: Flail leg
+          RE: Respiratory                     # codes not listed (CO, PMA) are excluded from phenotype analyses
+        site_of_onset:                        # -> bulbar, upper_limb, lower_limb, spinal, respiratory, other
+          1: bulbar
+          2: upper_limb
+          3: spinal
+          4: lower_limb
+          5: spinal
+          6: respiratory
+          7: other
+        familial: {Y: "yes", N: "no", U: unknown}
+        gene:                                 # -> C9orf72, SOD1, TARDBP, FUS, WT, other; empty = not tested
+          C9orf72: C9orf72
+          SOD1: SOD1
+          TARDBP: TARDBP
+          FUS: FUS
+          WT: WT
+          other: other
+        smoking: {never: never, former: former, current: current}
+
+    population:
+      source: >-
+        ISTAT, resident population on 1 January by sex and age, Piemonte and Valle d'Aosta
+        (demo.istat.it; reconstructed series for 1995-2001).
+      single_year: data/PARALS/population_single_year.csv   # required for class-limit phases and single-year sensitivity
+      five_year: data/PARALS/population_five_year.csv       # optional; if null, single years are aggregated
+      columns: {sex: sex, age: age, year: year, population: population}   # five-year file: age = first year of the class
+      sex_values: {M: M, F: F}
+
+    analyses:
+      age_range: [15, 94]
+      rising_window: [20, 59]
+      rising_windows: [[20, 59], [25, 59], [20, 64], [20, 69], [20, 74], [40, 59]]
+      periods: [[1995, 2014], [2015, 2024]]
+      sensitivity_decades: [[1995, 2004], [2005, 2014], [2015, 2024]]
+      el_escorial_restricted: [DEF, PRO, PRL]
+      boxcox_grid: [-0.4, 1.6, 0.05]          # from, to, step
+      spline_knots: [45, 60, 75]
+      genotype_years: [2007, 2024]            # years with systematic genetic testing
+      genotype_testing_correction: true       # person-years x share tested by age class
+      ipw: {years: [2009, 2024], period_split: 2017}
+      replication_2018: {years: [2007, 2015], ages: [35, 74]}   # PMID 30045958
+      exposures: {years: [2007, 2024]}        # smoking x C9orf72, hypertension as negative control
+      modifiers:                              # case-only, carriers of the four main genes excluded
+        - {name: "UNC13A C/C vs A/A+A/C", variable: unc13a, exposed: {in: [C/C]}, reference: {in: [A/A, A/C]}, years: [1995, 2021]}
+        - {name: "UNC13A C carriers vs A/A", variable: unc13a, exposed: {in: [A/C, C/C]}, reference: {in: [A/A]}, years: [1995, 2021]}
+        - {name: "ATXN1 >=33 vs <33", variable: atxn1, exposed: {ge: 33}, reference: {lt: 33}, years: [1995, 2021]}
+        - {name: "ATXN2 >=31 vs <31", variable: atxn2, exposed: {ge: 31}, reference: {lt: 31}, years: [1995, 2024]}
+        - {name: "ATXN2 >=30 vs <30", variable: atxn2, exposed: {ge: 30}, reference: {lt: 30}, years: [1995, 2024]}
+        - {name: "ATXN2 27-33 vs <27", variable: atxn2, exposed: {between: [27, 33]}, reference: {lt: 27}, years: [1995, 2024]}
+      reference_cumulative_risk:              # optional points drawn on the cumulative-risk figure (percent)
+        source: "life-table cumulative risk, PARALS 1995-2004 (PMID 19237701)"
+        ages: [40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90]
+        M: [0.01, 0.01, 0.03, 0.04, 0.07, 0.11, 0.17, 0.24, 0.28, 0.33, 0.36]
+        F: [0.00, 0.01, 0.02, 0.03, 0.05, 0.08, 0.12, 0.16, 0.20, 0.22, 0.23]
+      simulation_case_counts: [744]           # extra sample sizes for the identifiability simulation (one sex)
+
+  # ======================================================================== ERRALS
+  # Configuration only: the ERRALS data are not distributed with the package. Put the files in
+  # data/ERRALS/ (or change the paths) and set enabled: true, or run with --cohort ERRALS.
+  - name: ERRALS
+    enabled: false
+    description: Emilia-Romagna Register for ALS
+    years: [2009, 2019]
+
+    cases:
+      file: data/ERRALS/MODENA_ERRALS_master_v1.xlsx
+      sheet: PATIENTS
+      exclude_age_at_onset_from: 95
+      columns:
+        id: ID
+        sex: sex
+        diagnosis_year: null
+        diagnosis_date: date_of_diagnosis
+        age_at_onset: age_at_onset
+        age_at_diagnosis: age_at_diagnosis
+        onset_to_diagnosis_months: onset_to_diagnosis_mo
+        el_escorial: null
+        phenotype: null                       # not recorded: site of onset is used instead
+        site_of_onset: site_of_onset
+        familial: familial
+        gene: gene
+        smoking: null
+        hypertension: null
+        early_death: null
+        referral_centre: null
+        unc13a: null
+        atxn1: null
+        atxn2: null
+      values:
+        sex: {M: M, F: F}
+        site_of_onset: {spinal: spinal, bulbar: bulbar, respiratory: respiratory}
+        familial: {Y: "yes", N: "no"}
+        gene: {C9ORF72: C9orf72, SOD1: SOD1, TDP43: TARDBP, TARDBP: TARDBP, TARDP: TARDBP, FUS: FUS, WT: WT}
+
+    population:
+      source: ISTAT, resident population on 1 January by sex and single year of age, Emilia-Romagna
+      single_year: data/ERRALS/population_single_year.csv
+      five_year: null
+      columns: {sex: sex, age: age, year: year, population: population}
+      sex_values: {M: M, F: F}
+
+    analyses:
+      age_range: [15, 94]
+      rising_window: [20, 59]
+      genotype_years: [2009, 2019]
+      genotype_testing_correction: true

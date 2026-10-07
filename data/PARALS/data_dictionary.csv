@@ -1,0 +1,19 @@
+column,content
+case_id,sequential identifier not linked to the register
+sex,M/F
+diagnosis_year,year of diagnosis
+age_at_onset,"age at onset in years, truncated to one decimal"
+age_at_diagnosis,"age at diagnosis in years, truncated to one decimal"
+onset_to_diagnosis_months,months from onset to diagnosis
+el_escorial,"revised El Escorial category at diagnosis (DEF, PRO, PRL, POS, SOS)"
+phenotype,"register code: CL classic; BU, B-PE, BU-PE bulbar; PY, B-PY, BU-PY UMN-predominant; FA flail arm; FL flail leg; RE respiratory; CO, PMA other"
+site_of_onset,"register code: 1 bulbar, 2 upper limbs, 4 lower limbs, 6 respiratory; 3 and 5 other spinal codes; 7 other (see the register protocol)"
+familial,"familial ALS: Y yes, N no, U unknown"
+gene,"C9orf72, SOD1, TARDBP, FUS, WT, other (other genes or variants of uncertain significance); empty = not tested"
+unc13a_rs12608932,"UNC13A rs12608932 genotype (tested 1995-2021)"
+atxn1_max_repeats,"ATXN1 CAG repeats, longer allele (1995-2021)"
+atxn2_max_repeats,"ATXN2 CAG repeats, longer allele (1995-2024)"
+smoking,"smoking at onset: never, former, current"
+hypertension,arterial hypertension (1/0)
+early_death,death within two years of onset (1/0; empty if survival unknown)
+referral_centre,"referral centre: A, B (the two tertiary ALS centres) or other"
