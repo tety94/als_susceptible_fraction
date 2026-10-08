@@ -1,0 +1,14 @@
+characteristic,BELLVITGE_CATALONIA
+Years of diagnosis,2001-2022
+"Patients, n",888
+"Person-years, millions",160.6
+"Crude incidence per 100,000 person-years, all / men / women",0.55 / 0.59 / 0.51
+"Men, n (%)",471 (53.0)
+"Age at onset, median (IQR), years",63.4 (54.1-72.1)
+   men,63.2 (53.6-71.5)
+   women,64.7 (54.9-73.0)
+"Onset to diagnosis, median (IQR), months",11.4 (7.4-18.5)
+"Bulbar onset, n (%)",233 (26.2)
+"Genetically tested, n (%)",46 (5.2)
+"   C9orf72, n (% of tested)",41 (89.1)
+"   SOD1, n (% of tested)",5 (10.9)

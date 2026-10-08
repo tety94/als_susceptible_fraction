@@ -1,0 +1,14 @@
+characteristic,TOURS_CENTRE_VAL_DE_LOIRE
+Years of diagnosis,1997-2022
+"Patients, n",909
+"Person-years, millions",65.8
+"Crude incidence per 100,000 person-years, all / men / women",1.38 / 1.54 / 1.24
+"Men, n (%)",491 (54.0)
+"Age at onset, median (IQR), years",67.0 (58.0-74.0)
+   men,65.0 (56.0-73.0)
+   women,68.0 (61.0-74.8)
+"Bulbar onset, n (%)",288 (31.7)
+"Genetically tested, n (%)",206 (22.7)
+"   C9orf72, n (% of tested)",47 (22.8)
+"   SOD1, n (% of tested)",6 (2.9)
+"   TARDBP, n (% of tested)",2 (1.0)

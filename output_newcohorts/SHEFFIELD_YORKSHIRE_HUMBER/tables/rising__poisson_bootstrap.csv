@@ -1,0 +1,5 @@
+statistic,ci95_lo,median,ci95_hi
+slope_k_minus_1,3.2724045659260397,3.668877144702936,4.081309195222942
+log10_LR,-2.655430030451531,-0.5456526172195517,1.2684213726031128
+boxcox_p,-0.5,0.3,1.0
+share of samples favouring the exponential,,0.36,

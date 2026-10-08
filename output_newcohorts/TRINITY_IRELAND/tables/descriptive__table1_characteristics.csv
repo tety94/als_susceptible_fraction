@@ -1,0 +1,14 @@
+characteristic,TRINITY_IRELAND
+Years of diagnosis,1996-2022
+"Patients, n","2,695"
+"Person-years, millions",119.2
+"Crude incidence per 100,000 person-years, all / men / women",2.26 / 2.58 / 1.95
+"Men, n (%)","1,527 (56.7)"
+"Age at onset, median (IQR), years",65.7 (57.1-72.9)
+   men,64.8 (56.5-72.2)
+   women,66.8 (58.2-73.7)
+"Onset to diagnosis, median (IQR), months",10.9 (6.2-18.0)
+"Bulbar onset, n (%)",868 (32.2)
+"Genetically tested, n (%)","2,695 (100.0)"
+"   C9orf72, n (% of tested)",135 (5.0)
+"   FUS, n (% of tested)",1 (0.0)

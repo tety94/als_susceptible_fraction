@@ -1,0 +1,16 @@
+characteristic,SHEFFIELD_YORKSHIRE_HUMBER
+Years of diagnosis,1992-2019
+"Patients, n","1,457"
+"Person-years, millions",144.2
+"Crude incidence per 100,000 person-years, all / men / women",1.01 / 1.20 / 0.83
+"Men, n (%)",845 (58.0)
+"Age at onset, median (IQR), years",62.8 (53.7-70.3)
+   men,61.6 (52.0-69.2)
+   women,64.8 (57.2-71.7)
+"Onset to diagnosis, median (IQR), months",12.0 (7.5-20.8)
+"Bulbar onset, n (%)",393 (27.0)
+"Genetically tested, n (%)",155 (10.6)
+"   C9orf72, n (% of tested)",70 (45.2)
+"   SOD1, n (% of tested)",23 (14.8)
+"   TARDBP, n (% of tested)",5 (3.2)
+"   FUS, n (% of tested)",1 (0.6)
