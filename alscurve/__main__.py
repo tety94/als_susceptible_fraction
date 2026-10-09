@@ -7,6 +7,8 @@
     python -m alscurve --config config.yaml --force         # recompute everything, ignoring results already in the output folder
     python -m alscurve --config config.yaml --force rising  # recompute only some steps
     python -m alscurve --config config.yaml --only lostcases # run only some steps (the others are loaded if already computed)
+    python -m alscurve --config config.yaml --overview       # after the analyses, also the figures with all cohorts together
+    python -m alscurve --config config.yaml --overview-only  # only those figures, from the tables already in the output folder (no case data needed)
 """
 import argparse
 import logging
@@ -15,7 +17,7 @@ import sys
 import time
 import warnings
 
-from . import __version__
+from . import __version__, overview
 from .analyses import compare, descriptive, flexible, genotype, lostcases, phenotype, rising, simulation, wholecurve
 from .config import load_config
 from .data import Cohort
@@ -29,12 +31,12 @@ STEPS = [("rising", rising.run), ("wholecurve", wholecurve.run), ("flexible", fl
 DEPENDS = {"flexible": "wholecurve"}      # a step is recomputed when the step it needs was recomputed
 
 
-def _setup_logging(outdir):
+def _setup_logging(outdir, logfile="run.log"):
     os.makedirs(outdir, exist_ok=True)
     log.setLevel(logging.INFO)
     log.handlers.clear()
     fmt = logging.Formatter("%(asctime)s  %(message)s", "%H:%M:%S")
-    for h in [logging.StreamHandler(sys.stdout), logging.FileHandler(os.path.join(outdir, "run.log"), mode="w", encoding="utf-8")]:
+    for h in [logging.StreamHandler(sys.stdout), logging.FileHandler(os.path.join(outdir, logfile), mode="w", encoding="utf-8")]:
         h.setFormatter(fmt)
         log.addHandler(h)
 
@@ -50,6 +52,10 @@ def main(argv=None):
                     help="recompute even if results are already in the output folder: all steps, or only the steps listed")
     ap.add_argument("--only", action="append", default=[], metavar="STEP",
                     help="run only this step (repeatable); the other steps are loaded from the output folder when already computed")
+    ap.add_argument("--overview", action="store_true",
+                    help="at the end, also the figures and tables that put all cohorts together (output/overview/)")
+    ap.add_argument("--overview-only", action="store_true",
+                    help="only the overview, built from the tables already in the output folder: no analysis is run and no case data are read")
     a = ap.parse_args(argv)
     warnings.filterwarnings("ignore")
     import numpy as np
@@ -58,12 +64,19 @@ def main(argv=None):
     only = set(a.only)
     if "flexible" in only:
         only.add("wholecurve")      # flexible needs the whole-curve fits
-    cfg = load_config(a.config)
+    cfg = load_config(a.config, check_files=not a.overview_only)   # the overview does not read the case files
     S = cfg["settings"]
     if S["workers"] in (0, None):
         S["workers"] = max(1, (os.cpu_count() or 2) - 1)
     if a.quick:
         S.update(starts=8, n_bootstrap_genotype=20, n_bootstrap_poisson=50, n_bootstrap_hazard=20, n_simulations=10, n_bootstrap_lostcases=20)
+    age_ranges = {c["name"]: tuple(c["analyses"]["age_range"]) for c in cfg["cohorts"]}
+    force_overview = a.force is not None and (not a.force or "overview" in a.force)
+    if a.overview_only:
+        _setup_logging(cfg["output_dir"], "overview.log")
+        log.info("alscurve %s; overview only; output %s", __version__, cfg["output_dir"])
+        overview.run(cfg["output_dir"], age_ranges=age_ranges, workers=S["workers"], force=force_overview)
+        return
     _setup_logging(cfg["output_dir"])
     log.info("alscurve %s; config %s; output %s", __version__, os.path.abspath(a.config), cfg["output_dir"])
     t0 = time.time()
@@ -144,6 +157,8 @@ def main(argv=None):
             comparison_document(Rc, Rc.outdir)
         except Exception as e:
             log.warning("comparison paper tables (docx) not written: %s", e)
+    if a.overview:
+        overview.run(cfg["output_dir"], age_ranges=age_ranges, workers=S["workers"], force=force_overview)
     log.info("finished in %.1f minutes", (time.time() - t0) / 60)
 
 

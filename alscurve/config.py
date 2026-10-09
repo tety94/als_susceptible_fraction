@@ -66,7 +66,7 @@ def _resolve(path, base):
     return path if os.path.isabs(path) else os.path.normpath(os.path.join(base, path))
 
 
-def load_config(path):
+def load_config(path, check_files=True):
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
     base = os.path.dirname(os.path.abspath(path))
@@ -111,7 +111,7 @@ def load_config(path):
         an = copy.deepcopy(DEFAULT_ANALYSES)
         an.update(c.get("analyses") or {})
         c["analyses"] = an
-        if c["enabled"]:
+        if c["enabled"] and check_files:
             for p in [cs["file"], pop["single_year"], pop["five_year"]]:
                 if p and not os.path.exists(p):
                     raise ConfigError(f"{c['name']}: file not found: {p}")
