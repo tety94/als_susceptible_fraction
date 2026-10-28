@@ -9,6 +9,8 @@
     python -m alscurve --config config.yaml --only lostcases # run only some steps (the others are loaded if already computed)
     python -m alscurve --config config.yaml --overview       # after the analyses, also the figures with all cohorts together
     python -m alscurve --config config.yaml --overview-only  # only those figures, from the tables already in the output folder (no case data needed)
+    python -m alscurve --config config.yaml --joint          # after the analyses, also the joint distribution of pi and the hazard parameters
+    python -m alscurve --config config.yaml --joint-only     # only that, from the tables already in the output folder (no case data needed)
 """
 import argparse
 import logging
@@ -17,7 +19,7 @@ import sys
 import time
 import warnings
 
-from . import __version__, overview
+from . import __version__, joint, overview
 from .analyses import compare, descriptive, flexible, genotype, lostcases, phenotype, rising, simulation, wholecurve
 from .config import load_config
 from .data import Cohort
@@ -54,6 +56,10 @@ def main(argv=None):
                     help="run only this step (repeatable); the other steps are loaded from the output folder when already computed")
     ap.add_argument("--overview", action="store_true",
                     help="at the end, also the figures and tables that put all cohorts together (output/overview/)")
+    ap.add_argument("--joint", action="store_true",
+                    help="at the end, also the joint distribution of pi (susceptible fraction) and the hazard parameters (output/joint/)")
+    ap.add_argument("--joint-only", action="store_true",
+                    help="only the joint-distribution analysis, from the tables already in the output folder: no analysis is run and no case data are read")
     ap.add_argument("--overview-only", action="store_true",
                     help="only the overview, built from the tables already in the output folder: no analysis is run and no case data are read")
     a = ap.parse_args(argv)
@@ -64,7 +70,7 @@ def main(argv=None):
     only = set(a.only)
     if "flexible" in only:
         only.add("wholecurve")      # flexible needs the whole-curve fits
-    cfg = load_config(a.config, check_files=not a.overview_only)   # the overview does not read the case files
+    cfg = load_config(a.config, check_files=not (a.overview_only or a.joint_only))   # the overview does not read the case files
     S = cfg["settings"]
     if S["workers"] in (0, None):
         S["workers"] = max(1, (os.cpu_count() or 2) - 1)
@@ -72,6 +78,12 @@ def main(argv=None):
         S.update(starts=8, n_bootstrap_genotype=20, n_bootstrap_poisson=50, n_bootstrap_hazard=20, n_simulations=10, n_bootstrap_lostcases=20)
     age_ranges = {c["name"]: tuple(c["analyses"]["age_range"]) for c in cfg["cohorts"]}
     force_overview = a.force is not None and (not a.force or "overview" in a.force)
+    force_joint = a.force is not None and (not a.force or "joint" in a.force)
+    if a.joint_only:
+        _setup_logging(cfg["output_dir"], "joint.log")
+        log.info("alscurve %s; joint distribution only; output %s", __version__, cfg["output_dir"])
+        joint.run(cfg["output_dir"], age_ranges=age_ranges, workers=S["workers"], force=force_joint, quick=a.quick)
+        return
     if a.overview_only:
         _setup_logging(cfg["output_dir"], "overview.log")
         log.info("alscurve %s; overview only; output %s", __version__, cfg["output_dir"])
@@ -159,6 +171,8 @@ def main(argv=None):
             log.warning("comparison paper tables (docx) not written: %s", e)
     if a.overview:
         overview.run(cfg["output_dir"], age_ranges=age_ranges, workers=S["workers"], force=force_overview)
+    if a.joint:
+        joint.run(cfg["output_dir"], age_ranges=age_ranges, workers=S["workers"], force=force_joint, quick=a.quick)
     log.info("finished in %.1f minutes", (time.time() - t0) / 60)
 
 
