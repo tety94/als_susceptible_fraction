@@ -50,6 +50,7 @@ DEFAULT_ANALYSES = {
     "genotype_testing_correction": True,
     "ipw": None,                                   # {years: [2009, 2024], period_split: 2017}
     "replication_2018": None,                      # {years: [2007, 2015], ages: [35, 74]}
+    "strata": {},                                  # stratified Box-Cox analysis, see analyses/strata.py (all keys optional)
     "modifiers": [],
     "exposures": None,                             # {years: [2007, 2024]}
     "reference_cumulative_risk": None,             # {source: ..., ages: [...], M: [...], F: [...]} in percent

@@ -19,6 +19,7 @@ class Results:
         self.tables = {}      # key -> (DataFrame, title)
         self.obj = {}         # fitted parameters and other objects shared between analyses
         self.figures = []
+        self.step = None      # name of the step being run: figures go to figures/<step>/ unless a folder is given
         for sub in ["tables", "figures", "cache"]:
             os.makedirs(os.path.join(outdir, sub), exist_ok=True)
         self._titles_path = os.path.join(outdir, "cache", "titles.json")
@@ -44,13 +45,18 @@ class Results:
         t = self.tables.get(f"{section}__{name}")
         return None if t is None else t[0]
 
-    def savefig(self, fig, name):
+    def savefig(self, fig, name, folder=None):
+        """Saves figures/<folder>/<name>.<fmt>; folder defaults to the running step (figures/<step>/), so that the figures
+        of the different analyses are not all in the same folder."""
         import matplotlib.pyplot as plt
+        sub = folder if folder is not None else (self.step or "")
+        d = os.path.join(self.outdir, "figures", *[x for x in sub.split("/") if x])
+        os.makedirs(d, exist_ok=True)
         for fmt in self.settings["figure_formats"]:
-            fig.savefig(os.path.join(self.outdir, "figures", f"{name}.{fmt}"), dpi=self.settings["dpi"],
+            fig.savefig(os.path.join(d, f"{name}.{fmt}"), dpi=self.settings["dpi"],
                         facecolor=fig.get_facecolor(), bbox_inches="tight")
         plt.close(fig)
-        self.figures.append(name)
+        self.figures.append(f"{sub}/{name}" if sub else name)
 
     # ------------------------------------------------------------------ cache of finished steps
     # A step counts as already computed when its tables are in <outdir>/tables and the objects it leaves

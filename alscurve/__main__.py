@@ -11,6 +11,8 @@
     python -m alscurve --config config.yaml --overview-only  # only those figures, from the tables already in the output folder (no case data needed)
     python -m alscurve --config config.yaml --joint          # after the analyses, also the joint distribution of pi and the hazard parameters
     python -m alscurve --config config.yaml --joint-only     # only that, from the tables already in the output folder (no case data needed)
+    python -m alscurve --config config.yaml --only strata    # only the Box-Cox exponent by site of onset / genetics, cohort by cohort
+    python -m alscurve --config config.yaml --strata-overview-only  # only the cross-cohort figures and tables of that analysis (from the tables already computed)
 """
 import argparse
 import logging
@@ -19,8 +21,8 @@ import sys
 import time
 import warnings
 
-from . import __version__, joint, overview
-from .analyses import compare, descriptive, flexible, genotype, lostcases, phenotype, rising, simulation, wholecurve
+from . import __version__, joint, overview, strata_overview
+from .analyses import compare, descriptive, flexible, genotype, lostcases, phenotype, rising, simulation, strata, wholecurve
 from .config import load_config
 from .data import Cohort
 from .paper_tables import cohort_document, comparison_document
@@ -29,7 +31,7 @@ from .results import Results
 log = logging.getLogger("alscurve")
 
 STEPS = [("rising", rising.run), ("wholecurve", wholecurve.run), ("flexible", flexible.run),
-         ("phenotype", phenotype.run), ("genotype", genotype.run), ("lostcases", lostcases.run)]
+         ("phenotype", phenotype.run), ("genotype", genotype.run), ("lostcases", lostcases.run), ("strata", strata.run)]
 DEPENDS = {"flexible": "wholecurve"}      # a step is recomputed when the step it needs was recomputed
 
 
@@ -49,7 +51,7 @@ def main(argv=None):
     ap.add_argument("--cohort", action="append", help="run only this cohort (repeatable); default: all enabled cohorts")
     ap.add_argument("--simulations", action="store_true", help="also run the simulation studies (slow)")
     ap.add_argument("--quick", action="store_true", help="few bootstrap samples and starts, to check the setup")
-    ap.add_argument("--skip", action="append", default=[], help="skip a step: rising, wholecurve, flexible, phenotype, genotype, lostcases")
+    ap.add_argument("--skip", action="append", default=[], help="skip a step: rising, wholecurve, flexible, phenotype, genotype, lostcases, strata")
     ap.add_argument("--force", nargs="*", default=None, metavar="STEP",
                     help="recompute even if results are already in the output folder: all steps, or only the steps listed")
     ap.add_argument("--only", action="append", default=[], metavar="STEP",
@@ -60,6 +62,8 @@ def main(argv=None):
                     help="at the end, also the joint distribution of pi (susceptible fraction) and the hazard parameters (output/joint/)")
     ap.add_argument("--joint-only", action="store_true",
                     help="only the joint-distribution analysis, from the tables already in the output folder: no analysis is run and no case data are read")
+    ap.add_argument("--strata-overview-only", action="store_true",
+                    help="only the cross-cohort figures and tables of the stratified Box-Cox analysis, from the tables already in the output folder")
     ap.add_argument("--overview-only", action="store_true",
                     help="only the overview, built from the tables already in the output folder: no analysis is run and no case data are read")
     a = ap.parse_args(argv)
@@ -70,7 +74,7 @@ def main(argv=None):
     only = set(a.only)
     if "flexible" in only:
         only.add("wholecurve")      # flexible needs the whole-curve fits
-    cfg = load_config(a.config, check_files=not (a.overview_only or a.joint_only))   # the overview does not read the case files
+    cfg = load_config(a.config, check_files=not (a.overview_only or a.joint_only or a.strata_overview_only))   # the overview does not read the case files
     S = cfg["settings"]
     if S["workers"] in (0, None):
         S["workers"] = max(1, (os.cpu_count() or 2) - 1)
@@ -79,6 +83,11 @@ def main(argv=None):
     age_ranges = {c["name"]: tuple(c["analyses"]["age_range"]) for c in cfg["cohorts"]}
     force_overview = a.force is not None and (not a.force or "overview" in a.force)
     force_joint = a.force is not None and (not a.force or "joint" in a.force)
+    if a.strata_overview_only:
+        _setup_logging(cfg["output_dir"], "strata_overview.log")
+        log.info("alscurve %s; stratified Box-Cox, cross-cohort only; output %s", __version__, cfg["output_dir"])
+        strata_overview.run(cfg["output_dir"])
+        return
     if a.joint_only:
         _setup_logging(cfg["output_dir"], "joint.log")
         log.info("alscurve %s; joint distribution only; output %s", __version__, cfg["output_dir"])
@@ -127,7 +136,9 @@ def main(argv=None):
             t1 = time.time()
             log.info("%s: %s ...", C.name, key)
             snap = R.snapshot()
+            R.step = key
             f(C, R, S)
+            R.step = None
             R.save_step(key, snap, tag)
             ran.add(key)
             log.info("%s: %s done in %.0f s", C.name, key, time.time() - t1)
@@ -169,6 +180,8 @@ def main(argv=None):
             comparison_document(Rc, Rc.outdir)
         except Exception as e:
             log.warning("comparison paper tables (docx) not written: %s", e)
+    if len(cohorts) >= 2 and "strata" not in a.skip:
+        strata_overview.run(cfg["output_dir"], cohorts=[c.name for c in cohorts])
     if a.overview:
         overview.run(cfg["output_dir"], age_ranges=age_ranges, workers=S["workers"], force=force_overview)
     if a.joint:
