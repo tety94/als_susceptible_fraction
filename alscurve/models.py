@@ -12,6 +12,7 @@ Flexible hazards within the susceptible fraction (Box-Cox, monotone I-spline) an
 compound Poisson (PVF) frailty are integrated numerically on a 0.02-year grid.
 """
 import numpy as np
+from scipy.integrate import cumulative_trapezoid
 from scipy.interpolate import BSpline
 from scipy.optimize import minimize
 from scipy.special import expit, gammaln
@@ -127,6 +128,172 @@ def cumulative_hazard_sf(model, th, t):
         return a / b * (np.exp(b * t) - 1)
     c, m = np.exp(th[0]), th[1]
     return c * t ** (m + 1) / (m + 1)
+
+
+def cif_competing(model, th, mu_fun, ages, step=0.05):
+    """Cumulative incidence of the disease with death from other causes as competing event.
+
+    lambda(t) = population incidence (hazard(model, th, t)), mu_fun(t) = all-cause mortality
+    per person-year (vectorised). Returns (CIF, net risk) at `ages`:
+        CIF(a) = int_0^a lambda(u) exp(-int_0^u [lambda + mu]) du
+        net(a) = 1 - exp(-int_0^a lambda)      (no competing deaths; = pi (1 - S(a)) for SF models)
+    The likelihood and the estimated parameters are not affected: this is a post-estimation quantity.
+    """
+    ages = np.atleast_1d(np.asarray(ages, float))
+    grid = np.arange(0, ages.max() + step, step)
+    lam = np.asarray(hazard(model, th, np.maximum(grid, 1e-6)), float)
+    lam = np.where(np.isfinite(lam), lam, 0.0)
+    mu = np.asarray(mu_fun(grid), float)
+    S_all = np.exp(-cumulative_trapezoid(lam + mu, grid, initial=0))
+    cif = cumulative_trapezoid(lam * S_all, grid, initial=0)
+    net = 1 - np.exp(-cumulative_trapezoid(lam, grid, initial=0))
+    return np.interp(ages, grid, cif), np.interp(ages, grid, net)
+
+
+def onset_density(model, th, mu_fun, ages, step=0.05):
+    """Age distribution of onset, per person born alive and per year of age:
+        net          lambda(t) exp(-int lambda)              (no deaths from other causes)
+        competing    lambda(t) exp(-int [lambda + mu])       (with all-cause mortality mu)
+    The integral of the second over age is the cumulative incidence of cif_competing."""
+    ages = np.atleast_1d(np.asarray(ages, float))
+    grid = np.arange(0, ages.max() + step, step)
+    lam = np.asarray(hazard(model, th, np.maximum(grid, 1e-6)), float)
+    lam = np.where(np.isfinite(lam), lam, 0.0)
+    mu = np.asarray(mu_fun(grid), float)
+    net = lam * np.exp(-cumulative_trapezoid(lam, grid, initial=0))
+    comp = lam * np.exp(-cumulative_trapezoid(lam + mu, grid, initial=0))
+    return np.interp(ages, grid, net), np.interp(ages, grid, comp)
+
+
+# ------------------------------------------------------------------ susceptible people with higher mortality (sensitivity)
+# Susceptible people die at rr times the all-cause mortality mu of the others (rr = 1: independence, the usual SF model).
+# Among the living, the susceptible fraction is pi S'/(1 - pi + pi S') with S' = S exp(-(rr - 1) M(t)),
+# M(t) = integral of mu, so   lambda_pop(t) = pi h S' / (1 - pi + pi S').   rr is fixed, not estimated:
+# with incidence data alone it cannot be told apart from the shape of the curve and from under-ascertainment.
+def cum_mortality(mu_fun, tmax=110.0, step=0.05):
+    """M(t) = integral of the all-cause mortality from 0 to t, as a function of t."""
+    grid = np.arange(0, tmax + step, step)
+    cum = cumulative_trapezoid(np.asarray(mu_fun(grid), float), grid, initial=0)
+    return lambda t: np.interp(t, grid, cum)
+
+
+def _sf_parts(model, th, t):
+    """pi, and h and H within the susceptible fraction, for SF-Gompertz / SF-Weibull."""
+    pi = expit(th[2])
+    if model == SFW:
+        c, m = np.exp(th[0]), th[1]
+        return pi, c * t ** m, c * t ** (m + 1) / (m + 1)
+    a, b = np.exp(th[0]), th[1]
+    return pi, a * np.exp(b * t), a / b * (np.exp(b * t) - 1)
+
+
+def hazard_sfm(model, th, t, Mfun, rr):
+    """Population incidence when susceptible people have rr times the mortality of the others."""
+    pi, h, H = _sf_parts(model, th, t)
+    S = np.exp(-H - (rr - 1) * Mfun(t))
+    return pi * h * S / (1 - pi + pi * S)
+
+
+def nll_sfm(th, model, lo, n, E, Mfun, rr):
+    nd, w = _nodes(5)
+    t = lo[:, None] + nd
+    t = np.where(t <= 0, 1e-3, t)
+    mu = E * (hazard_sfm(model, th, t, Mfun, rr) * w).sum(1) / w.sum()
+    if not np.all(np.isfinite(mu)) or np.any(mu <= 0):
+        return 1e12
+    return -poisson_ll(n, mu)
+
+
+def fit_sfm(model, lo, n, E, Mfun, rr, x0, starts=12, seed=0):
+    """Multi-start Nelder-Mead for the SF model with mortality ratio rr fixed."""
+    x0 = np.array(x0, float)
+    sc = np.r_[2, 0.3 if "Weib" in model else 0.02, 1.5][:len(x0)]
+    best = None
+    for j in range(starts):
+        x = x0 + (np.random.default_rng(seed + j).normal(0, 1, len(x0)) * sc if j else 0)
+        r = minimize(nll_sfm, x, args=(model, lo, n, E, Mfun, rr), method="Nelder-Mead",
+                     options=dict(maxiter=40000, maxfev=40000, xatol=1e-9, fatol=1e-10))
+        if best is None or r.fun < best.fun:
+            best = r
+    return best
+
+
+def cif_sfm(model, th, Mfun, rr, ages, step=0.05):
+    """Cumulative incidence in the whole population (born alive): pi * int h exp(-H - rr M).
+    For rr = 1 it equals cif_competing."""
+    ages = np.atleast_1d(np.asarray(ages, float))
+    grid = np.arange(0, ages.max() + step, step)
+    pi, h, H = _sf_parts(model, th, np.maximum(grid, 1e-6))
+    dens = np.nan_to_num(pi * h * np.exp(-H - rr * Mfun(grid)))
+    return np.interp(ages, grid, cumulative_trapezoid(dens, grid, initial=0))
+
+
+# ------------------------------------------------------------------ frailty shared between ALS and all-cause mortality
+# An alternative to the susceptible fraction, with death as competing event. Everyone has a gamma frailty Z (mean 1,
+# variance s) that multiplies both the ALS hazard h(t) (Gompertz or Weibull baseline) and the baseline mortality mu0(t).
+# Among the living, Z has mean 1/(1 + s G(t)), G = cumulative baseline hazard (ALS + death), so the incidence is
+#       lambda(t) = h(t) / (1 + s G(t)).
+# mu0 is not free: it is the one that reproduces the observed all-cause mortality mu(t) of the population,
+#       mu(t) = mu0(t) / (1 + s G(t))   =>   G' = h + mu (1 + s G),   G = exp(s M) int (h + mu) exp(-s M) du,   M = int mu.
+# Parameters theta = (log a, b, log s) [Gompertz] or (log c, m, log s) [Weibull]: three, like SF-Gompertz, and the likelihood
+# is the same Poisson likelihood on the cases, so AIC is directly comparable with all the other models.
+# Approximation: people who have had an onset stay in the mortality risk set (ALS is rare, so this changes nothing visible).
+SHG, SHW = "Gompertz + frailty shared with mortality", "Weibull + frailty shared with mortality"
+
+
+class SharedFrailty:
+    def __init__(self, mu_fun, tmax=100.0, step=0.05):
+        self.g = np.arange(0, tmax + step, step)
+        self.mu = np.asarray(mu_fun(self.g), float)
+        self.M = cumulative_trapezoid(self.mu, self.g, initial=0)
+
+    @staticmethod
+    def _h(model, th, t):
+        if model == SHW:
+            return np.exp(th[0]) * t ** th[1]
+        return np.exp(th[0]) * np.exp(th[1] * t)
+
+    def solve(self, model, th):
+        """On the age grid: h, G, s and the incidence lambda = h / (1 + s G)."""
+        s = np.exp(th[2])
+        h = self._h(model, th, np.maximum(self.g, 1e-6))
+        G = np.exp(s * self.M) * cumulative_trapezoid((h + self.mu) * np.exp(-s * self.M), self.g, initial=0)
+        return h, G, s, h / (1 + s * G)
+
+    def hazard(self, model, th, t):
+        return np.interp(t, self.g, self.solve(model, th)[3])
+
+    def nll(self, th, model, lo, n, E):
+        lam = self.solve(model, th)[3]
+        if not np.all(np.isfinite(lam)):
+            return 1e12
+        nd, w = _nodes(5)
+        t = lo[:, None] + nd
+        t = np.where(t <= 0, 1e-3, t)
+        mu = E * (np.interp(t, self.g, lam) * w).sum(1) / w.sum()
+        if not np.all(np.isfinite(mu)) or np.any(mu <= 0):
+            return 1e12
+        return -poisson_ll(n, mu)
+
+    def fit(self, model, lo, n, E, x0=None, starts=12, seed=0):
+        """Multi-start Nelder-Mead; the first starts try several values of log s."""
+        x0 = np.array([-30, 5, 0.0] if (x0 is None and model == SHW) else ([-16, 0.105, 0.0] if x0 is None else x0), float)
+        sc = np.r_[2, 0.3 if model == SHW else 0.02, 1.5]
+        inits = [np.r_[x0[:2], v] for v in (-2.0, 0.0, 2.0)]
+        inits += [x0 + np.random.default_rng(seed + j).normal(0, 1, 3) * sc for j in range(max(0, starts - 3))]
+        best = None
+        for x in inits:
+            r = minimize(self.nll, x, args=(model, lo, n, E), method="Nelder-Mead",
+                         options=dict(maxiter=40000, maxfev=40000, xatol=1e-9, fatol=1e-10))
+            if best is None or r.fun < best.fun:
+                best = r
+        return best
+
+    def cif(self, model, th, ages):
+        """Cumulative incidence of ALS in the whole population (born alive): int h (1 + s G)^(-1/s - 1)."""
+        h, G, s, _ = self.solve(model, th)
+        dens = np.nan_to_num(h * np.exp(-(1 / s + 1) * np.log1p(s * G)))
+        return np.interp(ages, self.g, cumulative_trapezoid(dens, self.g, initial=0))
 
 
 def joint_fit(model, dsets, share, x0s, starts=40):

@@ -54,6 +54,8 @@ DEFAULT_ANALYSES = {
     "modifiers": [],
     "exposures": None,                             # {years: [2007, 2024]}
     "reference_cumulative_risk": None,             # {source: ..., ages: [...], M: [...], F: [...]} in percent
+    "shared_frailty_mortality": True,              # alternative model: gamma frailty shared between ALS and all-cause mortality (needs `mortality`)
+    "susceptible_mortality_rr": [1.5, 2, 3],       # sensitivity: susceptible people die at RR x the mortality of the others (needs `mortality`); [] = off
 }
 
 
@@ -67,6 +69,18 @@ def _resolve(path, base):
     return path if os.path.isabs(path) else os.path.normpath(os.path.join(base, path))
 
 
+def _mortality(m, name, base):
+    """All-cause mortality (competing event of the cumulative risk): a path or a dict with `file` and the
+    optional keys of data.MORTALITY_DEFAULTS. Returns None when absent or switched off."""
+    if not m:
+        return None
+    m = {"file": m} if isinstance(m, str) else copy.deepcopy(m)
+    if not m.get("file"):
+        raise ConfigError(f"{name}: mortality.file is required")
+    m["file"] = _resolve(m["file"], base)
+    return m
+
+
 def load_config(path, check_files=True):
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
@@ -75,6 +89,7 @@ def load_config(path, check_files=True):
            "output_dir": _resolve(cfg.get("output_dir", "output"), base),
            "settings": {**DEFAULT_SETTINGS, **(cfg.get("settings") or {})},
            "cohorts": []}
+    default_mortality = cfg.get("mortality")          # top level: applies to every cohort without its own `mortality`
     names = set()
     for c in cfg.get("cohorts") or []:
         c = copy.deepcopy(c)
@@ -109,11 +124,12 @@ def load_config(path, check_files=True):
         pop.setdefault("sex_values", {"M": "M", "F": "F"})
         if not (pop["single_year"] or pop["five_year"]):
             raise ConfigError(f"{c['name']}: population.single_year or population.five_year is required")
+        c["mortality"] = _mortality(c["mortality"] if "mortality" in c else default_mortality, c["name"], base)   # `mortality: null` in a cohort switches it off
         an = copy.deepcopy(DEFAULT_ANALYSES)
         an.update(c.get("analyses") or {})
         c["analyses"] = an
         if c["enabled"] and check_files:
-            for p in [cs["file"], pop["single_year"], pop["five_year"]]:
+            for p in [cs["file"], pop["single_year"], pop["five_year"], c["mortality"]["file"] if c["mortality"] else None]:
                 if p and not os.path.exists(p):
                     raise ConfigError(f"{c['name']}: file not found: {p}")
         out["cohorts"].append(c)

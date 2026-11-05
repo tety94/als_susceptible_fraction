@@ -8,6 +8,9 @@ Internal variable names (after mapping):
     onset_group (bulbar, spinal, respiratory or missing), familial (yes, no, unknown),
     gene (C9orf72, SOD1, TARDBP, FUS, WT, other, not_tested), smoking (never, former, current),
     hypertension (0/1), early_death (0/1), referral_centre, unc13a, atxn1, atxn2, lo (five-year class).
+
+All-cause mortality (competing event for the cumulative risk) is read from the optional `mortality`
+section of the cohort config, see load_mortality; the result is C.an["mortality"].
 """
 import logging
 
@@ -18,6 +21,16 @@ from .config import GENES, PHENOTYPES, SITES
 
 log = logging.getLogger("alscurve")
 CARRIER_GENES = ["C9orf72", "SOD1", "TARDBP", "FUS"]
+
+# ISTAT "Decessi e tassi specifici di mortalità per classi di età" (regional file); everything can be overridden in the config
+MORTALITY_DEFAULTS = dict(
+    columns=dict(year="Anno", sex="Sesso", age="Classi di età", deaths="Decessi", rate="Tasso di mortalità (per mille abitanti)"),
+    sex_values={"Maschi": "M", "Femmine": "F"},
+    exclude_years=[2020, 2021],      # Covid-19 excess mortality
+    years=None,                      # [first, last] to restrict the years used; default: all in the file
+    fit_from=60, fit_to=94,          # Gompertz smoothing of the five-year rates over these ages
+    separator=",", encoding="utf-8-sig",
+)
 
 
 def _norm(x):
@@ -55,6 +68,67 @@ def five_year(age):
     return (np.floor(age) // 5 * 5).clip(upper=100).astype(int)
 
 
+def load_mortality(mc, label=""):
+    """All-cause mortality by sex and age from a table of deaths and rates per 1000 by five-year class.
+
+    mc: dict with `file` and optional overrides of MORTALITY_DEFAULTS (columns, sex_values, exclude_years,
+    years, fit_from, fit_to, separator, encoding). Steps:
+      1. mean over the years of the rate in each sex x class (years in `exclude_years` left out),
+      2. above `fit_from`, a Gompertz line is fitted to log(rate) at the class midpoints (weights sqrt(deaths)),
+         which removes the steps of the five-year classes; below, the class rates are interpolated,
+      3. mu is per person-year (rate / 1000).
+    Returns ({"M": (ages, mu), "F": (ages, mu)}, note)."""
+    mc = {**MORTALITY_DEFAULTS, **mc, "columns": {**MORTALITY_DEFAULTS["columns"], **mc.get("columns", {})}}
+    c, path = mc["columns"], mc["file"]
+    try:
+        with open(path, encoding=mc["encoding"]) as fh:
+            skip = next(i for i, line in enumerate(fh) if c["year"] in line and c["rate"] in line)     # title lines above the header
+    except FileNotFoundError:
+        raise ValueError(f"{label}: mortality file not found: {path}")
+    except StopIteration:
+        raise ValueError(f"{label}: header with columns '{c['year']}' and '{c['rate']}' not found in {path}")
+    T = pd.read_csv(path, sep=mc["separator"], skiprows=skip, encoding=mc["encoding"])
+    missing = [v for v in c.values() if v not in T.columns]
+    if missing:
+        raise ValueError(f"{label}: columns not found in {path}: {missing}")
+    sm = {_norm(k): v for k, v in mc["sex_values"].items()}
+    D = pd.DataFrame({"year": pd.to_numeric(T[c["year"]], errors="coerce"),
+                      "sex": T[c["sex"]].map(lambda x: sm.get(_norm(x))),
+                      "lo": T[c["age"]].astype(str).str.extract(r"^\s*(\d+)")[0].astype(float),        # '0-4' -> 0, '95 e più' -> 95, 'Totale' -> dropped
+                      "deaths": pd.to_numeric(T[c["deaths"]], errors="coerce"),
+                      "rate": pd.to_numeric(T[c["rate"]].astype(str).str.replace(",", ".", regex=False), errors="coerce")})
+    D = D.dropna(subset=["year", "sex", "lo", "rate"])
+    if mc["years"]:
+        D = D[D.year.between(*mc["years"])]
+    all_years = sorted(D.year.astype(int).unique())
+    D = D[~D.year.isin(mc["exclude_years"] or [])]
+    used = sorted(D.year.astype(int).unique())
+    if not used:
+        raise ValueError(f"{label}: no mortality years left in {path}")
+    M = D.groupby(["sex", "lo"]).agg(rate=("rate", "mean"), deaths=("deaths", "mean")).reset_index()
+    out, slopes = {}, {}
+    for sx in "MF":
+        m = M[M.sex == sx].sort_values("lo")
+        if m.empty:
+            raise ValueError(f"{label}: no mortality rows for sex {sx} in {path}")
+        mid, mu = m.lo.values + 2.5, m.rate.values / 1000
+        k = ((m.lo >= mc["fit_from"]) & (m.lo + 4 <= mc["fit_to"]) & (mu > 0)).values
+        if k.sum() < 3:
+            raise ValueError(f"{label}: fewer than 3 age classes between {mc['fit_from']} and {mc['fit_to']} for the Gompertz smoothing")
+        slope, icpt = np.polyfit(mid[k], np.log(mu[k]), 1, w=np.sqrt(m.deaths.values[k]))
+        fine = np.arange(mc["fit_from"] + 2.5, 110.5, 1.0)
+        ages = np.r_[mid[m.lo.values < mc["fit_from"]], fine]
+        vals = np.r_[mu[m.lo.values < mc["fit_from"]], np.exp(icpt + slope * fine)]
+        out[sx], slopes[sx] = (ages, vals), slope
+    ex = sorted(set(all_years) - set(used))
+    note = (f"all-cause mortality, mean of {used[0]}-{used[-1]}" + (f" excluding {', '.join(map(str, ex))}" if ex else "")
+            + f", Gompertz-smoothed above {mc['fit_from']} years")
+    at80 = {sx: 1000 * float(np.interp(80.5, *out[sx])) for sx in "MF"}
+    log.info("%s: %s (per 1000 at 80: men %.1f, women %.1f; Gompertz slope per year: men %.3f, women %.3f)",
+             label, note, at80["M"], at80["F"], slopes["M"], slopes["F"])
+    return out, note
+
+
 class Cohort:
     """Cases and population of one cohort, with what each analysis needs."""
 
@@ -62,7 +136,7 @@ class Cohort:
         self.cfg = cfg
         self.name = cfg["name"]
         self.years = tuple(cfg["years"])
-        self.an = cfg["analyses"]
+        self.an = dict(cfg["analyses"])          # a copy: derived entries (mortality) are added below
         self.cases_all = self._read_cases()
         self.cases = self._select(self.cases_all)
         self.pop1, self.pop5 = self._read_population()
@@ -71,6 +145,17 @@ class Cohort:
                      "referral_centre", "unc13a", "atxn1", "atxn2", "age_dx", "otd_months", "el_escorial"]}
         self.has["single_year_population"] = self.pop1 is not None
         self.has["genotype"] = self.has["gene"] and (self.cases.gene != "not_tested").any()
+        self.an["mortality"] = self._read_mortality()
+
+    # ------------------------------------------------------------------ mortality (competing event)
+    def _read_mortality(self):
+        mc = self.cfg.get("mortality")
+        if not mc:
+            log.info("%s: no `mortality` section in the config: cumulative risk only net, no competing event", self.name)
+            return None
+        mort, note = load_mortality({"file": mc} if isinstance(mc, str) else dict(mc), self.name)
+        self.an["mortality_note"] = note
+        return mort
 
     # ------------------------------------------------------------------ cases
     def _read_cases(self):

@@ -29,7 +29,8 @@ cohorts:
     enabled: true
     description: Piemonte and Valle d'Aosta Register for ALS
     years: [1995, 2024]                       # years of diagnosis included
-
+    mortality:
+      file: data/PARALS/Decessi-Tassi-Regione_Piemonte.csv
     cases:
       file: data/PARALS/parals_cases.csv
       sheet: null                             # sheet name for Excel files
